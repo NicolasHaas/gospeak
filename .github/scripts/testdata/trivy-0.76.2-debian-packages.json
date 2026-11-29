@@ -1,0 +1,50 @@
+{
+  "_provenance": {
+    "source": "Trivy v0.76.2 fs --list-all-pkgs on controlled Debian 12.15 dpkg-status input; not a real runtime image",
+    "source_sha256": "c7a4eced4c80ab3ce914c7c3f5e835c2b173c10673108b0428095e3110699bb7",
+    "sanitization": "Package inventory excerpt only; paths, unrelated fields and advisory records omitted. Package fields unchanged."
+  },
+  "SchemaVersion": 2,
+  "Trivy": {
+    "Version": "0.76.2"
+  },
+  "Metadata": {
+    "OS": {
+      "Family": "debian",
+      "Name": "12.15"
+    }
+  },
+  "Results": [
+    {
+      "Class": "os-pkgs",
+      "Type": "debian",
+      "Packages": [
+        {
+          "ID": "libc6@2.36-9+deb12u14",
+          "Name": "libc6",
+          "Version": "2.36",
+          "Release": "9+deb12u14"
+        },
+        {
+          "ID": "libopus0@1.3.1-3",
+          "Name": "libopus0",
+          "Version": "1.3.1",
+          "Release": "3"
+        },
+        {
+          "ID": "libportaudio2@19.6.0-1.2",
+          "Name": "libportaudio2",
+          "Version": "19.6.0",
+          "Release": "1.2"
+        },
+        {
+          "ID": "libx11-6@2:1.8.4-2+deb12u2",
+          "Name": "libx11-6",
+          "Version": "1.8.4",
+          "Release": "2+deb12u2",
+          "Epoch": 2
+        }
+      ]
+    }
+  ]
+}

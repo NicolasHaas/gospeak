@@ -38,6 +38,23 @@ class RuntimeGate(unittest.TestCase):
                 return done
 
             run(report, 0)
+            # Recorded scanner fields, checked against the independent dpkg inputs.
+            recorded = json.loads((HERE / 'testdata/trivy-0.76.2-debian-packages.json').read_text())
+            installed = {'libc6': '2.36-9+deb12u14', 'libopus0': '1.3.1-3',
+                         'libportaudio2': '19.6.0-1.2', 'libx11-6': '2:1.8.4-2+deb12u2'}
+            (root / 'runtime.tsv').write_text(''.join(
+                f'{name}\t{installed[name]}\t{path}\n' for name, path in zip(packages, paths)))
+            run(recorded, 0)
+            for scenario in ['missing-recorded-package', 'wrong-recorded-version']:
+                with self.subTest(scenario=scenario):
+                    data = copy.deepcopy(recorded)
+                    if scenario == 'missing-recorded-package':
+                        data['Results'][0]['Packages'].pop()
+                    else:
+                        data['Results'][0]['Packages'][0]['ID'] = 'libc6@0.0'
+                    self.assertIn('Incomplete runtime inventory', run(data, 2).stderr)
+            (root / 'runtime.tsv').write_text(''.join(
+                f'{name}\t{version}\t{path}\n' for name, path in zip(packages, paths)))
             for severity in ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL', 'UNKNOWN']:
                 for package in packages + ['linux-libc-dev', 'libsqlite3-0']:
                     with self.subTest(severity=severity, package=package):
