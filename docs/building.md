@@ -69,8 +69,8 @@ only after the scanned container image has been published.
 `Friday vulnerabilities` runs Fridays at 07:00 UTC (08:00 Zurich in winter,
 09:00 in summer), or manually from Actions. GitHub may delay scheduled runs.
 The workflow must be present on the default branch **main** to activate the
-schedule; it explicitly checks out **v1**, the active release branch. Preparing
-it on v1 alone does not activate it. Change that ref when v1 is retired.
+schedule. Every job explicitly checks out **main**, including manual runs.
+Preparing a local candidate does not activate or dispatch the workflow.
 
 Enable GitHub Settings > Notifications > Actions email/web notifications,
 optionally failed workflows only. Scheduled notifications go to the workflow
@@ -78,18 +78,39 @@ creator (or the last cron editor/re-enabler); Nicolas should own that actor.
 After adoption, run it manually and verify a failed run actually notifies the
 intended account. Neither activation nor delivery is verified by local tests.
 
-- Go: pinned Trivy scans a conservative dependency inventory, including upstream
-  test/tool requirements. Native Go commands download all selected modules into
-  a temporary manifest's sums; only that copy is marked Go 1.16 to enable Trivy's
-  documented go.sum merge. Every selected `go list -m all` dependency/version
-  must appear in the actual scanner report or the job fails. Extra sum entries
-  may produce conservative alerts. Pinned govulncheck separately scans the real
-  toolchain standard library, not the dependency graph. All advisory severities
-  fail; neither check is called-symbol analysis or a C-library scan.
-- Linux: rebuilds only `builder-base`, then Trivy scans Debian OS packages,
-  including PortAudio/Opus. HIGH, CRITICAL and UNKNOWN severity matches fail,
-  including unfixed findings. This covers fresh build inputs, not already
-  installed clients or every Linux distribution. No weekly advisory DB cache.
+- Go: pinned govulncheck gates **called symbols** in the shipped Linux server
+  (`CGO_ENABLED=0`, `./cmd/server/`) and native client (`CGO_ENABLED=1`,
+  `-tags=nolibopusfile`, `./cmd/client/`) in the actual release build environment.
+  Known vulnerable calls fail. Source-loading, scanner compatibility and network
+  errors also fail; module-only mode is not a fallback. This Linux graph is not
+  all-platform Go coverage and Go wrappers do not scan their C implementations.
+  Separately, Trivy's conservative module inventory is **informational**,
+  including upstream test/tool requirements. Only a temporary manifest is marked
+  Go 1.16 to enable its go.sum merge. Every selected `go list -m all` version must
+  appear in the scanner report; missing inventory or scanner errors fail.
+- Linux native: builds the real `builder-lin` release client, resolves its
+  `DT_NEEDED`/transitive loader closure with `readelf` and `ldd`, and maps every
+  library to installed Debian package ownership and exact versions. `ldd` runs
+  only on our own freshly built binary. Missing libraries, owners, versions or
+  corresponding Trivy package inventory fail. Trivy scans the full builder image
+  to JSON; only matched packages in that verified runtime closure gate on HIGH,
+  CRITICAL and UNKNOWN advisories. Unfixed and deferred findings are retained;
+  UNKNOWN requires triage. LOW/MEDIUM runtime findings remain in the report.
+  Full builder findings are informational **build-supplychain exposure**, not an
+  inventory of the shipped runtime. The base image and apt recipe are unchanged:
+  `--pull --no-cache` does not upgrade every installed package.
+- Dynamic native boundary: Mesa/GLVND drivers, ALSA plugins, Pulse/JACK backends
+  and other `dlopen` libraries are **not inventoried**. Linked audio/GUI/C runtime
+  dependencies and their transitive libraries remain in scope. This is not full
+  runtime coverage, an installed-client inventory or every Linux distribution.
+- Exceptions: initially **none**. The scan uses an empty ignore file, retains all
+  statuses/unfixed findings and exposes suppressed records; the gate rejects any
+  suppression. Existing ignores and deferred statuses are not accepted as
+  nonapplicability. A future exception needs package/advisory identity, expiry,
+  evidence and justification, with scanner-supported expiry/path semantics
+  exercised before adoption. An expired or nonmatching entry must not hide a
+  finding. Do not blanket-ignore zlib: Debian's MiniZip nonapplicability needs
+  mapping to the actual owned library, not merely the builder's package list.
 - Windows: OSV queries the exact PortAudio/Opus source commits in Containerfile,
   following pagination. All matches fail, including unscored ones. Empty results
   do **not** establish upstream indexing completeness; coverage stays UNKNOWN.
@@ -97,8 +118,10 @@ intended account. Neither activation nor delivery is verified by local tests.
   covered**. Debian results and Windows commits do not establish Mac coverage.
 
 Tool/network errors fail the relevant job, too. Read the job summary and logs
-for scope, source commit, scanner/database identity, findings and errors. A green
-run means no selected database matches, not proof that no vulnerability exists.
+for scope, source commit, scanner/database identity, findings and errors. Full
+JSON and binary/loader/ownership evidence are retained as Actions artifacts.
+A green run can still contain informational advisories; it means no blocking
+findings in the verified scope, not proof that no vulnerability exists.
 
 ## Container Build Stages
 
