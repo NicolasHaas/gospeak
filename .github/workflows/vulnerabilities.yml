@@ -8,9 +8,16 @@ on:
 permissions:
   contents: read
 
+# Empty initial exceptions. Do not inherit repository or scanner suppressions.
+env:
+  TRIVY_IGNOREFILE: /dev/null
+  TRIVY_IGNORE_UNFIXED: "false"
+  TRIVY_IGNORE_STATUS: ""
+  TRIVY_SHOW_SUPPRESSED: "true"
+
 jobs:
   go:
-    name: Go dependency inventory and standard library
+    name: Go dependency advisory inventory (informational)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -21,11 +28,6 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
-      - name: Install pinned scanner
-        run: timeout 180s go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
-      - name: Scan Go standard library
-        # No patterns submits root + actual toolchain stdlib, NOT dependency modules.
-        run: timeout 300s govulncheck -scan=module -show=version
       - name: Prepare conservative dependency inventory
         run: |
           go list -m -f '{{if not .Main}}{{.Path}} {{.Version}}{{end}}' all > "$RUNNER_TEMP/go-selected.txt"
@@ -45,7 +47,7 @@ jobs:
           vuln-type: library
           severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
           ignore-unfixed: false
-          exit-code: "1"
+          exit-code: "0" # Advisories informational; scanner failures still fail.
           format: json
           list-all-pkgs: true
           output: ${{ runner.temp }}/go-trivy.json
@@ -77,41 +79,83 @@ jobs:
           RESULT: ${{ job.status }}
         run: |
           echo "### Go module inventory: $RESULT" >> "$GITHUB_STEP_SUMMARY"
-          echo "main commit: $(git rev-parse HEAD). Trivy scans conservative go.sum dependency inventory with selected-version coverage verification; govulncheck scans actual toolchain stdlib. All severities fail. Neither is called-symbol analysis. Findings/DB details are in the logs." >> "$GITHUB_STEP_SUMMARY"
+          echo "main commit: $(git rev-parse HEAD). Conservative selected-version-verified dependency inventory is informational, not called-symbol or C coverage. Missing inventory/tool failures fail. Linux release Go calls are gated separately. Findings/DB details are in logs and artifacts." >> "$GITHUB_STEP_SUMMARY"
+      - name: Preserve Go inventory
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: main-go-inventory
+          path: |
+            ${{ runner.temp }}/go-selected.txt
+            ${{ runner.temp }}/go-trivy.json
+          if-no-files-found: error
 
   linux-native:
-    name: Linux client dependency packages (fresh Debian rebuild)
+    name: Linux release Go calls and linked native runtime
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: main
           persist-credentials: false
-      - name: Rebuild client dependency stage only
+      - name: Build actual Linux release client and server
         run: |
-          timeout 600s docker build --pull --no-cache --target builder-base -t gospeak-native-audit -f Containerfile .
-          timeout 30s docker run --rm --entrypoint dpkg-query gospeak-native-audit -W portaudio19-dev libportaudio2 libopus-dev libopus0
-      - name: Scan Debian packages including PortAudio and Opus
+          mkdir -p "$RUNNER_TEMP/native-audit"
+          timeout 900s docker build --pull --no-cache --target builder-lin -t gospeak-native-audit -f Containerfile .
+      - name: Resolve owned native runtime closure
+        run: |
+          timeout 60s docker run --rm -v "$RUNNER_TEMP/native-audit:/audit" -v "$GITHUB_WORKSPACE/.github/scripts/native-runtime.sh:/audit-helper.sh:ro" gospeak-native-audit bash /audit-helper.sh /out/gospeak-client-lin /audit
+      - name: Install pinned scanner in release environment
+        id: scanner
+        run: |
+          timeout 180s docker run --rm -e GOBIN=/audit -v "$RUNNER_TEMP/native-audit:/audit" gospeak-native-audit go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+      - name: Gate shipped server Go calls
+        if: ${{ !cancelled() && steps.scanner.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          timeout 300s docker run --rm -e CGO_ENABLED=0 -v "$RUNNER_TEMP/native-audit:/audit" gospeak-native-audit /audit/govulncheck -scan=symbol -show=version ./cmd/server/ 2>&1 | tee "$RUNNER_TEMP/native-audit/go-server.log"
+      - name: Gate shipped native client Go calls
+        if: ${{ !cancelled() && steps.scanner.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          timeout 300s docker run --rm -e CGO_ENABLED=1 -v "$RUNNER_TEMP/native-audit:/audit" gospeak-native-audit /audit/govulncheck -scan=symbol -tags=nolibopusfile -show=version ./cmd/client/ 2>&1 | tee "$RUNNER_TEMP/native-audit/go-client.log"
+      - name: Scan full builder inventory (informational)
+        if: ${{ !cancelled() }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: v0.76.2
           image-ref: gospeak-native-audit
           scanners: vuln
           vuln-type: os
-          severity: HIGH,CRITICAL,UNKNOWN
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
           ignore-unfixed: false
-          exit-code: "1"
-          format: table
+          exit-code: "0" # Advisories informational; scanner failures still fail.
+          format: json
+          list-all-pkgs: true
+          output: ${{ runner.temp }}/native-audit/builder-trivy.json
           timeout: 5m
           cache: false
+      - name: Gate exact linked runtime package findings
+        if: ${{ !cancelled() }}
+        run: |
+          python3 .github/scripts/native-runtime.py "$RUNNER_TEMP/native-audit" "$RUNNER_TEMP/native-audit/builder-trivy.json" > "$RUNNER_TEMP/native-audit/runtime-trivy.json"
+      - name: Preserve audit evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: main-linux-vulnerability-evidence
+          path: |
+            ${{ runner.temp }}/native-audit/
+            !${{ runner.temp }}/native-audit/govulncheck
+          if-no-files-found: error
       - name: Summary
         if: always()
         env:
           RESULT: ${{ job.status }}
         run: |
-          echo "### Debian native packages: $RESULT" >> "$GITHUB_STEP_SUMMARY"
-          echo "main commit: $(git rev-parse HEAD). Fresh builder-base packages, not installed clients. HIGH/CRITICAL/UNKNOWN matches (including unfixed) and tool errors fail. Package versions and database details are in the logs." >> "$GITHUB_STEP_SUMMARY"
+          echo "### Linux release calls / linked native runtime: $RESULT" >> "$GITHUB_STEP_SUMMARY"
+          echo "main commit: $(git rev-parse HEAD). Go called-symbol checks: pure-Go server and native nolibopusfile client, Linux only, not all-platform code. Build/source/scanner/coverage errors fail separately from advisories. DT_NEEDED Debian runtime HIGH/CRITICAL/UNKNOWN findings require triage, including unfixed. Full builder findings are informational build-supplychain exposure, NOT all shipped runtime. Mesa/GLVND drivers, ALSA plugins, Pulse/JACK backends and other dlopen dependencies are NOT inventoried. No initial exceptions or inherited suppressions. See full builder JSON, filtered runtime JSON, binary digest and ownership/loader evidence artifacts. Not installed-client, Windows, Mac, Android or iOS coverage." >> "$GITHUB_STEP_SUMMARY"
 
   windows-native:
     name: Windows pinned native source commits (partial OSV coverage)
