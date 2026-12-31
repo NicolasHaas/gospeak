@@ -63,16 +63,28 @@ graph TB
 
 ## Control Plane Security (TLS 1.3)
 
-- The control plane uses **TLS 1.3** (the latest version) for all TCP
-  connections
+- Both control and screen require TLS 1.3 hybrid key exchange using
+  `X25519MLKEM768`, `SecP256r1MLKEM768`, or `SecP384r1MLKEM1024`. Classical-only
+  peers are intentionally incompatible: the handshake fails before bearer
+  credentials, screen auth, or media-key delivery. Explicit group sets keep
+  this requirement in force even with `GODEBUG=tlsmlkem=0` or
+  `GODEBUG=tlssecpmlkem=0`; there is no classical fallback.
+- Fresh automatic server identities use ML-DSA-44 signatures (FIPS 204,
+  NIST security category 2), independently of hybrid key exchange and AES-256
+  media. This is not a uniform 256-bit or CNSA 2.0 transport profile. Existing
+  on-disk identities and configured certificates are not converted; PKI/TOFU
+  verification and control-to-screen key binding are unchanged.
+- TLS record ciphers are selected by Go independently of the `aes256` media
+  suite; hybrid TLS does not imply AES-256 TLS records. This is a server-trusted
+  architecture, not E2EE.
 - Clients send a control Ping every 60 seconds. The server closes authenticated
   control connections after five minutes without a complete valid message; voice
   and screen traffic do not renew this idle deadline. After authentication, both
   client and server allow five seconds to finish a control frame after its first
   plaintext byte arrives. Partial traffic does not extend the completion
   deadline.
-- On first run, the server automatically generates a **self-signed ECDSA P-256
-  certificate** when both `-cert` and `-key` are empty
+- With both `-cert` and `-key` empty and neither automatic file present, the
+  server generates a **self-signed ML-DSA-44 certificate** and a PKCS8 PEM key
 - The automatic certificate is valid for 1 year, with SAN for `localhost`,
   `127.0.0.1`, and `::1`
 - The first new TLS connection within 30 days of expiry renews it, even if the
@@ -80,9 +92,10 @@ graph TB
   saved TOFU fingerprints remain valid. If renewal fails while the cached
   certificate is still valid, GoSpeak serves that certificate and retries on a
   later connection; it fails closed after expiry
-- Files at the automatic paths must contain GoSpeak's self-signed ECDSA P-256
-  material. Configure CA-issued, RSA, or otherwise operator-managed pairs
-  explicitly with `-cert` and `-key`
+- Files at the automatic paths must contain GoSpeak's self-signed ML-DSA-44
+  material or an existing ECDSA P-256 identity, retained with the same key.
+  No identity or pin migration is performed. Configure CA-issued, RSA, or
+  otherwise operator-managed pairs explicitly with `-cert` and `-key`
 - Custom matching certificate/key pairs, including self-signed pairs, can be
   provided via `-cert` and `-key`. Each listener rereads the pair on new
   handshakes at most once per minute, validates it before replacing its cache,
@@ -103,6 +116,8 @@ graph TB
 - Clients first try normal system-PKI and hostname verification. A certificate
   that is not publicly trusted is rejected until the user verifies and
   explicitly accepts its SHA-256 SubjectPublicKeyInfo fingerprint
+- ML-DSA does not authenticate the initial TOFU decision: verify that first
+  fingerprint through an independent trusted channel to exclude an active MITM
 - Accepted TOFU pins are stored by normalized control address in the bookmark
   file. Subsequent control connections require the same public key; screen
   connections require the exact identity established by the control connection
@@ -126,6 +141,9 @@ graph TB
 tlsCfg := &tls.Config{
     Certificates: []tls.Certificate{cert},
     MinVersion:   tls.VersionTLS13,
+    CurvePreferences: []tls.CurveID{
+        tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024,
+    },
 }
 ```
 
@@ -171,7 +189,7 @@ sequenceDiagram
 - Key is distributed to each client during authentication, inside the encrypted
   TLS tunnel
 - All clients in the server share the same voice key
-- The server selects `-media-cipher aes128|aes256|chacha20` (`aes128` by
+- The server selects `-media-cipher aes128|aes256|chacha20` (`aes256` by
   default). It rejects clients that do not advertise the selected suite. The
   client checks the TLS-authenticated response's explicit suite and key length
   before opening media connections. Missing or unknown suites fail closed; older

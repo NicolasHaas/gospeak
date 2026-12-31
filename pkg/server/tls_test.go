@@ -3,8 +3,10 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/tls"
@@ -43,12 +45,24 @@ func TestLoadOrGenerateTLSAutoGeneratesAndReloadsSelfSignedPair(t *testing.T) {
 	if err := leaf.CheckSignature(leaf.SignatureAlgorithm, leaf.RawTBSCertificate, leaf.Signature); err != nil {
 		t.Fatalf("generated certificate does not verify its own signature: %v", err)
 	}
+	key, ok := first.PrivateKey.(*mldsa.PrivateKey)
+	if !ok || key.PublicKey().Parameters() != mldsa.MLDSA44() || leaf.PublicKeyAlgorithm != x509.MLDSA || leaf.SignatureAlgorithm != x509.MLDSA44 {
+		t.Fatalf("automatic identity = %T / %v / %v, want ML-DSA-44", first.PrivateKey, leaf.PublicKeyAlgorithm, leaf.SignatureAlgorithm)
+	}
 	requireTrustedSelfSignedHandshake(t, first)
 
 	certPath := filepath.Join(dataDir, "server.crt")
 	keyPath := filepath.Join(dataDir, "server.key")
 	certBefore := mustReadFile(t, certPath)
 	keyBefore := mustReadFile(t, keyPath)
+	block, rest := pem.Decode(keyBefore)
+	if block == nil || block.Type != "PRIVATE KEY" || len(rest) != 0 {
+		t.Fatal("automatic key is not a single PKCS8 PEM block")
+	}
+	persisted, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil || !key.Equal(persisted) {
+		t.Fatalf("persisted ML-DSA key differs: %v", err)
+	}
 	if runtime.GOOS != "windows" {
 		info, err := os.Stat(keyPath)
 		if err != nil {
@@ -121,6 +135,9 @@ func TestLoadOrGenerateTLSRenewsAutomaticCertificateWithoutRotatingIdentity(t *t
 				t.Fatalf("renew automatic pair: %v", err)
 			}
 			renewedLeaf := mustParseLeaf(t, renewed)
+			if renewedLeaf.SignatureAlgorithm != x509.MLDSA44 {
+				t.Fatalf("renewed signature = %v, want ML-DSA-44", renewedLeaf.SignatureAlgorithm)
+			}
 			if bytes.Equal(staleCert, mustReadFile(t, certPath)) {
 				t.Fatal("automatic certificate was not renewed")
 			}
@@ -562,6 +579,19 @@ func TestLoadOrGenerateTLSRejectsForeignAutomaticPairWithoutModification(t *test
 	}{
 		{name: "RSA self-signed pair", write: writeRSASelfSignedPair},
 		{name: "CA-issued ECDSA pair", write: writeCAIssuedECDSAPair},
+		{name: "non-default ML-DSA parameters", write: func(t *testing.T, certPath, keyPath string, now time.Time) {
+			t.Helper()
+			key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+			if err != nil {
+				t.Fatal(err)
+			}
+			der, err := x509.MarshalPKCS8PrivateKey(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writePEMFile(t, keyPath, "PRIVATE KEY", der, 0o600)
+			writeCertificateForKey(t, certPath, key, now.Add(-time.Hour), now.Add(300*24*time.Hour))
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -584,6 +614,35 @@ func TestLoadOrGenerateTLSRejectsForeignAutomaticPairWithoutModification(t *test
 
 func TestLoadOrGenerateTLSPreservesInvalidCompleteAutoPair(t *testing.T) {
 	now := time.Date(2032, time.March, 14, 12, 0, 0, 0, time.UTC)
+	for _, kind := range []string{"mismatched key", "corrupted self-signature"} {
+		t.Run(kind, func(t *testing.T) {
+			cfg := Config{DataDir: t.TempDir()}
+			cert, err := loadOrGenerateTLSAt(cfg, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			certPath, keyPath := filepath.Join(cfg.DataDir, generatedCertName), filepath.Join(cfg.DataDir, generatedKeyName)
+			if kind == "mismatched key" {
+				other := Config{DataDir: t.TempDir()}
+				if _, err := loadOrGenerateTLSAt(other, now); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(keyPath, mustReadFile(t, filepath.Join(other.DataDir, generatedKeyName)), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				der := bytes.Clone(cert.Certificate[0])
+				der[len(der)-1] ^= 1
+				writePEMFile(t, certPath, "CERTIFICATE", der, 0o644)
+			}
+			certBefore, keyBefore := mustReadFile(t, certPath), mustReadFile(t, keyPath)
+			if _, err := loadOrGenerateTLSAt(cfg, now); err == nil {
+				t.Fatal("invalid automatic identity succeeded")
+			}
+			requireFileEquals(t, certPath, certBefore)
+			requireFileEquals(t, keyPath, keyBefore)
+		})
+	}
 
 	t.Run("malformed key", func(t *testing.T) {
 		dir := t.TempDir()
@@ -729,14 +788,17 @@ func writeSelfSignedCertificate(t *testing.T, certPath string, keyPEM []byte, no
 	if block == nil {
 		t.Fatal("Decode private key PEM: no block")
 	}
-	privateKey, err := x509.ParseECPrivateKey(block.Bytes)
-	if err != nil {
-		t.Fatalf("ParseECPrivateKey: %v", err)
+	privateKey, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if block.Type == "EC PRIVATE KEY" {
+		privateKey, err = x509.ParseECPrivateKey(block.Bytes)
 	}
-	writeCertificateForKey(t, certPath, privateKey, notBefore, notAfter)
+	if err != nil {
+		t.Fatalf("parse private key: %v", err)
+	}
+	writeCertificateForKey(t, certPath, privateKey.(crypto.Signer), notBefore, notAfter)
 }
 
-func writeCertificateForKey(t *testing.T, certPath string, privateKey *ecdsa.PrivateKey, notBefore, notAfter time.Time) {
+func writeCertificateForKey(t *testing.T, certPath string, privateKey crypto.Signer, notBefore, notAfter time.Time) {
 	t.Helper()
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	if err != nil {
@@ -752,7 +814,7 @@ func writeCertificateForKey(t *testing.T, certPath string, privateKey *ecdsa.Pri
 		DNSNames:     []string{"localhost"},
 		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")},
 	}
-	der, err := x509.CreateCertificate(rand.Reader, &template, &template, &privateKey.PublicKey, privateKey)
+	der, err := x509.CreateCertificate(rand.Reader, &template, &template, privateKey.Public(), privateKey)
 	if err != nil {
 		t.Fatalf("CreateCertificate: %v", err)
 	}
@@ -783,10 +845,6 @@ func requireTrustedSelfSignedHandshakeAt(t *testing.T, certificate tls.Certifica
 	roots.AddCert(leaf)
 
 	serverSide, clientSide := net.Pipe()
-	t.Cleanup(func() {
-		_ = serverSide.Close()
-		_ = clientSide.Close()
-	})
 	deadline := time.Now().Add(2 * time.Second)
 	_ = serverSide.SetDeadline(deadline)
 	_ = clientSide.SetDeadline(deadline)
@@ -803,7 +861,16 @@ func requireTrustedSelfSignedHandshakeAt(t *testing.T, certificate tls.Certifica
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	serverResult := make(chan error, 1)
-	go func() { serverResult <- serverTLS.HandshakeContext(ctx) }()
+	joined := make(chan struct{})
+	go func() {
+		defer close(joined)
+		serverResult <- serverTLS.HandshakeContext(ctx)
+	}()
+	t.Cleanup(func() {
+		_ = serverSide.Close()
+		_ = clientSide.Close()
+		<-joined
+	})
 	if err := clientTLS.HandshakeContext(ctx); err != nil {
 		t.Fatalf("client handshake with self-signed certificate: %v", err)
 	}

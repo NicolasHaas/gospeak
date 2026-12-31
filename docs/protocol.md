@@ -4,6 +4,19 @@ GoSpeak uses three transport layers: a **TCP/TLS 1.3 control plane** for
 signalling, a **UDP voice plane** for real-time audio, and a **TCP/TLS screen
 plane** for low-rate screen-share media.
 
+Both TCP planes require TLS 1.3 with hybrid key exchange: `X25519MLKEM768`,
+`SecP256r1MLKEM768`, or `SecP384r1MLKEM1024`. Classical-only peers are
+intentionally incompatible and fail the handshake before bearer credentials,
+screen authentication, or media keys can be transmitted. There is no classical
+fallback, including when Go's hybrid defaults are disabled via `GODEBUG`.
+Fresh automatic identities use self-signed ML-DSA-44 certificates (NIST security
+category 2) with PKCS8 PEM private keys. Existing on-disk identities, configured
+certificates, and PKI/TOFU control-to-screen key binding are unchanged; there is
+no migration. The initial TOFU fingerprint still needs independent verification.
+TLS record encryption is independent of the default `aes256` media suite (local
+negotiation used AES-128-GCM); this is not a uniform 256-bit or CNSA 2.0 profile.
+Media remains server-trusted, not E2EE.
+
 ## Control Plane (TCP/TLS)
 
 - **Port**: 9600 (default)
@@ -344,7 +357,7 @@ the authenticated choice.
 
 - **Port**: 9601 (default)
 - **Transport**: Raw UDP
-- **Encryption**: AES-128-GCM (default), AES-256-GCM, or ChaCha20-Poly1305
+- **Encryption**: AES-128-GCM, AES-256-GCM (default), or ChaCha20-Poly1305
   (shared key and explicit suite distributed in `AuthResponse` over TLS)
 - **Codec**: Opus at 48 kHz mono, 20ms frames (960 samples)
 

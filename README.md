@@ -85,8 +85,8 @@ The server listens on:
 - **Metrics**: disabled by default; enable with `-metrics :9602` and keep the
   plaintext endpoint on a trusted network
 
-Use `-media-cipher aes256` or `-media-cipher chacha20` to change the default
-`aes128` suite for both voice and screen sharing. Clients and servers must both
+Use `-media-cipher aes128` or `-media-cipher chacha20` to change the default
+`aes256` suite for both voice and screen sharing. Clients and servers must both
 support the explicit TLS-authenticated choice; older versions cannot connect to
 this protocol revision.
 
@@ -229,7 +229,7 @@ upgrade guidance for duplicate sibling names.
 
 | Component | Technology |
 |-----------|-----------|
-| Language | Go 1.27.4 |
+| Language | Go 1.27.5 |
 | GUI | [Fyne](https://fyne.io/) v2 |
 | Audio I/O | [PortAudio](http://www.portaudio.com/) via [gordonklaus/portaudio](https://github.com/gordonklaus/portaudio) |
 | Voice Codec | [Opus](https://opus-codec.org/) via [hraban/opus](https://github.com/hraban/opus) |

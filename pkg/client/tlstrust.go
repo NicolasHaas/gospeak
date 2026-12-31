@@ -96,7 +96,9 @@ func newTLSConfigWithTrust(addr string, trust tlsTrustPolicy, roots *x509.CertPo
 	host = strings.Trim(host, "[]")
 
 	cfg := &tls.Config{
-		MinVersion:         tls.VersionTLS13,
+		MinVersion: tls.VersionTLS13,
+		// Require hybrid key exchange before either plane can carry auth or keys.
+		CurvePreferences:   []tls.CurveID{tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024},
 		ServerName:         host,
 		RootCAs:            roots,
 		InsecureSkipVerify: true, //nolint:gosec // VerifyConnection below enforces PKI or an exact TOFU pin.

@@ -63,7 +63,7 @@ func DefaultConfig() Config {
 		ChatMaxAge:                  30 * 24 * time.Hour,
 		DBPath:                      "gospeak.db",
 		DataDir:                     ".",
-		MediaCipher:                 "aes128",
+		MediaCipher:                 "aes256",
 		PreAuthTimeout:              10 * time.Second,
 		MaxPreAuthConnections:       64,
 		MaxSessions:                 1024,

@@ -1,6 +1,6 @@
 # GoSpeak Build Container
 # Independent server, Linux and Windows builds; apt/cmake precede source copies.
-FROM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS go-base
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS go-base
 
 # Linux client dependencies (also used by development and release inspection).
 FROM go-base AS builder-base
