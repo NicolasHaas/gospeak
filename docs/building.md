@@ -10,7 +10,7 @@ reproducible.
 ## Prerequisites
 
 - **Podman** (or Docker) is used for container builds.
-- **Go 1.27.4 or newer** is only needed for local development without
+- **Go 1.27.5 or newer** is only needed for local development without
   containers.
 
 Fresh automatic TLS identities use Go's standard-library `crypto/mldsa`

@@ -15,7 +15,7 @@ guidelines for contributing to the project.
 
 ### Prerequisites
 
-- Go 1.27.4 or later
+- Go 1.27.5 or later
 - Podman or Docker (for container builds)
 - System dependencies for local builds (see below)
 
