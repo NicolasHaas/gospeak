@@ -63,8 +63,19 @@ graph TB
 
 ## Control Plane Security (TLS 1.3)
 
-- The control plane uses **TLS 1.3** (the latest version) for all TCP
-  connections
+- Both control and screen require TLS 1.3 hybrid key exchange using
+  `X25519MLKEM768`, `SecP256r1MLKEM768`, or `SecP384r1MLKEM1024`. Classical-only
+  peers are intentionally incompatible: the handshake fails before bearer
+  credentials, screen auth, or media-key delivery. Explicit group sets keep
+  this requirement in force even with `GODEBUG=tlsmlkem=0` or
+  `GODEBUG=tlssecpmlkem=0`; there is no classical fallback.
+- Hybrid key exchange does not migrate certificate authentication: automatic
+  identity remains ECDSA P-256, and existing certificates, keys, pins, and
+  PKI/TOFU verification are unchanged. It does not provide post-quantum
+  authentication against an active quantum attacker.
+- TLS record ciphers are selected by Go independently of the `aes256` media
+  suite; hybrid TLS does not imply AES-256 TLS records. This is a server-trusted
+  architecture, not E2EE.
 - Clients send a control Ping every 60 seconds. The server closes authenticated
   control connections after five minutes without a complete valid message; voice
   and screen traffic do not renew this idle deadline. After authentication, both
@@ -126,6 +137,9 @@ graph TB
 tlsCfg := &tls.Config{
     Certificates: []tls.Certificate{cert},
     MinVersion:   tls.VersionTLS13,
+    CurvePreferences: []tls.CurveID{
+        tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024,
+    },
 }
 ```
 
