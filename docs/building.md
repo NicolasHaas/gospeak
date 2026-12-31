@@ -13,6 +13,13 @@ reproducible.
 - **Go 1.27.4 or newer** is only needed for local development without
   containers.
 
+Fresh automatic TLS identities use Go's standard-library `crypto/mldsa`
+ML-DSA-44, X.509 and PKCS8 support; both peers need ML-DSA TLS signature support
+as well as the required hybrid key exchange. No external crypto dependency or
+algorithm setting is used. Existing/configured certificates are not converted.
+The Go FIPS 140-3 module v1.0.0 does not support ML-DSA; automatic generation
+fails rather than falling back (use module v1.26.0 or later).
+
 ## Quick Build
 
 Before starting the server, prepare its data mount using the

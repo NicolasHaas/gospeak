@@ -2,8 +2,10 @@ package server
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -231,7 +233,7 @@ func pathExists(path string) (bool, error) {
 
 func generateSelfSignedTLS(certPath, keyPath string, now time.Time) (tls.Certificate, error) {
 	slog.Info("generating self-signed TLS certificate")
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	priv, err := mldsa.GenerateKey(mldsa.MLDSA44())
 	if err != nil {
 		return tls.Certificate{}, fmt.Errorf("generate TLS key: %w", err)
 	}
@@ -239,11 +241,11 @@ func generateSelfSignedTLS(certPath, keyPath string, now time.Time) (tls.Certifi
 	if err != nil {
 		return tls.Certificate{}, err
 	}
-	privDER, err := x509.MarshalECPrivateKey(priv)
+	privDER, err := x509.MarshalPKCS8PrivateKey(priv)
 	if err != nil {
 		return tls.Certificate{}, fmt.Errorf("marshal TLS key: %w", err)
 	}
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: privDER})
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privDER})
 	cert, err := tls.X509KeyPair(certPEM, keyPEM)
 	if err != nil {
 		return tls.Certificate{}, fmt.Errorf("validate generated TLS pair: %w", err)
@@ -255,7 +257,7 @@ func generateSelfSignedTLS(certPath, keyPath string, now time.Time) (tls.Certifi
 	return cert, nil
 }
 
-func selfSignedCertificatePEM(priv *ecdsa.PrivateKey, now time.Time) ([]byte, error) {
+func selfSignedCertificatePEM(priv crypto.Signer, now time.Time) ([]byte, error) {
 	serialNumber, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	if err != nil {
 		return nil, fmt.Errorf("generate TLS certificate serial: %w", err)
@@ -265,12 +267,12 @@ func selfSignedCertificatePEM(priv *ecdsa.PrivateKey, now time.Time) ([]byte, er
 		Subject:      pkix.Name{Organization: []string{"GoSpeak Server"}},
 		NotBefore:    now.Add(-time.Minute),
 		NotAfter:     now.Add(automaticCertValidity),
-		KeyUsage:     x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
+		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		DNSNames:     []string{"localhost"},
 		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")},
 	}
-	certDER, err := x509.CreateCertificate(rand.Reader, &template, &template, &priv.PublicKey, priv)
+	certDER, err := x509.CreateCertificate(rand.Reader, &template, &template, priv.Public(), priv)
 	if err != nil {
 		return nil, fmt.Errorf("create TLS certificate: %w", err)
 	}
@@ -315,15 +317,22 @@ func validateAutomaticCertificate(
 	cert tls.Certificate,
 	leaf *x509.Certificate,
 	certPath, keyPath string,
-) (*ecdsa.PrivateKey, error) {
+) (crypto.Signer, error) {
 	if !bytes.Equal(leaf.RawSubject, leaf.RawIssuer) || leaf.CheckSignature(leaf.SignatureAlgorithm, leaf.RawTBSCertificate, leaf.Signature) != nil {
 		return nil, fmt.Errorf("automatic TLS certificate %q is not self-signed; configure managed certificates explicitly with -cert and -key", certPath)
 	}
-	privateKey, ok := cert.PrivateKey.(*ecdsa.PrivateKey)
-	if !ok || privateKey.Curve != elliptic.P256() {
-		return nil, fmt.Errorf("automatic TLS key %q is not an ECDSA P-256 key", keyPath)
+	switch privateKey := cert.PrivateKey.(type) {
+	case *mldsa.PrivateKey:
+		if privateKey.PublicKey().Parameters() == mldsa.MLDSA44() {
+			return privateKey, nil
+		}
+	case *ecdsa.PrivateKey:
+		// Preserve existing automatic identities; never convert their keys or pins.
+		if privateKey.Curve == elliptic.P256() {
+			return privateKey, nil
+		}
 	}
-	return privateKey, nil
+	return nil, fmt.Errorf("automatic TLS key %q is not an ML-DSA-44 or existing ECDSA P-256 key", keyPath)
 }
 
 func replaceTLSCertificate(certPath string, certPEM []byte) error {
