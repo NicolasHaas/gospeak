@@ -25,6 +25,8 @@ func newBootstrapTestServer(t *testing.T) (*Server, datastore.DataProviderFactor
 	t.Helper()
 	dataDir := t.TempDir()
 	cfg := DefaultConfig()
+	// Bootstrap fixtures intentionally advertise only aes128.
+	cfg.MediaCipher = "aes128"
 	cfg.DataDir = dataDir
 	cfg.DBPath = filepath.Join(dataDir, "gospeak.db")
 	st, err := datastore.NewProviderFactory(cfg.DBPath)

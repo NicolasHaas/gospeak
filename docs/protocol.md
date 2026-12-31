@@ -344,7 +344,7 @@ the authenticated choice.
 
 - **Port**: 9601 (default)
 - **Transport**: Raw UDP
-- **Encryption**: AES-128-GCM (default), AES-256-GCM, or ChaCha20-Poly1305
+- **Encryption**: AES-128-GCM, AES-256-GCM (default), or ChaCha20-Poly1305
   (shared key and explicit suite distributed in `AuthResponse` over TLS)
 - **Codec**: Opus at 48 kHz mono, 20ms frames (960 samples)
 

@@ -56,6 +56,8 @@ func newTestServer(t *testing.T) (*Server, datastore.DataProviderFactory, *Contr
 func newTestServerWithConfig(t *testing.T, configure func(*Config)) (*Server, datastore.DataProviderFactory, *ControlHandler) {
 	t.Helper()
 	cfg := DefaultConfig()
+	// Historical control and media fixtures advertise aes128 and use 16-byte keys.
+	cfg.MediaCipher = "aes128"
 	if configure != nil {
 		configure(&cfg)
 	}

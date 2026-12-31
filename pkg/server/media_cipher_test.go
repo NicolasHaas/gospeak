@@ -13,22 +13,51 @@ import (
 )
 
 func TestMediaCipherAuthenticationAndScreenShare(t *testing.T) {
-	for _, suite := range []string{"aes128", "aes256", "chacha20"} {
-		t.Run(suite, func(t *testing.T) {
-			srv, st, handler := newTestServer(t)
-			srv.cfg.AllowNoToken = true
-			srv.cfg.MediaCipher = suite
-			srv.screenShare = NewScreenShareManager(suite)
-			key, err := gospeakCrypto.GenerateMediaKey(suite)
-			if err != nil {
-				t.Fatal(err)
+	for _, choice := range []string{"default", "aes128", "aes256", "chacha20"} {
+		t.Run(choice, func(t *testing.T) {
+			srv, st, handler := newTestServerWithConfig(t, func(cfg *Config) {
+				*cfg = DefaultConfig()
+				cfg.AllowNoToken = true
+				cfg.EnableScreenShare = true
+				cfg.DataDir = t.TempDir()
+				cfg.ControlAddr, cfg.VoiceAddr, cfg.ScreenAddr = "127.0.0.1:0", "127.0.0.1:0", "127.0.0.1:0"
+				if choice != "default" {
+					cfg.MediaCipher = choice
+				}
+			})
+			runDone := make(chan error, 1)
+			go func() { runDone <- srv.Run() }()
+			defer func() {
+				srv.Shutdown()
+				if err := <-runDone; err != nil {
+					t.Errorf("Run: %v", err)
+				}
+			}()
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				srv.listenerMu.Lock()
+				ready := srv.screenConn != nil
+				srv.listenerMu.Unlock()
+				if ready {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("media server did not start")
+				}
+				time.Sleep(time.Millisecond)
 			}
-			srv.voiceKey = key
+			suite, keySize := choice, 32
+			switch choice {
+			case "default":
+				suite = "aes256"
+			case "aes128":
+				keySize = 16
+			}
+			key := srv.voiceKey
 			voiceCipher, err := gospeakCrypto.NewMediaCipher(suite, key)
 			if err != nil {
 				t.Fatal(err)
 			}
-			srv.voiceCipher = voiceCipher
 			serverConn, clientConn := newControlPipe()
 			done := make(chan struct{})
 			go func() { srv.handleControlConn(handler, serverConn, st); close(done) }()
@@ -42,7 +71,7 @@ func TestMediaCipherAuthenticationAndScreenShare(t *testing.T) {
 			if err != nil || response.AuthResponse == nil {
 				t.Fatalf("auth response: %#v, %v", response, err)
 			}
-			if response.AuthResponse.MediaCipher != suite || !bytes.Equal(response.AuthResponse.EncryptionKey, key) {
+			if response.AuthResponse.MediaCipher != suite || len(response.AuthResponse.EncryptionKey) != keySize || !bytes.Equal(response.AuthResponse.EncryptionKey, key) {
 				t.Fatal("server did not bind selected suite and key to auth response")
 			}
 			session := mustCreateSession(t, srv.sessions, 2, "voice", model.RoleUser)
@@ -62,7 +91,7 @@ func TestMediaCipherAuthenticationAndScreenShare(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if started.MediaCipher != suite || bytes.Equal(started.EncryptionKey, key) {
+			if started.MediaCipher != suite || len(started.EncryptionKey) != keySize || bytes.Equal(started.EncryptionKey, key) {
 				t.Fatal("screen suite or per-share key is wrong")
 			}
 			cipher, err := gospeakCrypto.NewMediaCipher(started.MediaCipher, started.EncryptionKey)
@@ -80,9 +109,10 @@ func TestMediaCipherAuthenticationAndScreenShare(t *testing.T) {
 
 func TestMediaCipherMismatchRejectsBeforeProvisioning(t *testing.T) {
 	for _, offered := range [][]string{nil, {"aes128"}, {"AES256"}} {
-		srv, st, handler := newTestServer(t)
-		srv.cfg.AllowNoToken = true
-		srv.cfg.MediaCipher = "aes256"
+		srv, st, handler := newTestServerWithConfig(t, func(cfg *Config) {
+			*cfg = DefaultConfig()
+			cfg.AllowNoToken = true
+		})
 		serverConn, clientConn := newControlPipe()
 		done := make(chan struct{})
 		go func() { srv.handleControlConn(handler, serverConn, st); close(done) }()
@@ -103,6 +133,9 @@ func TestMediaCipherMismatchRejectsBeforeProvisioning(t *testing.T) {
 		}
 		if srv.sessions.Count() != 0 {
 			t.Fatal("mismatch provisioned a session")
+		}
+		if users, err := st.NonTx().ListUsers(); err != nil || len(users) != 0 {
+			t.Fatalf("mismatch provisioned users: count=%d err=%v", len(users), err)
 		}
 		srv.Shutdown()
 	}

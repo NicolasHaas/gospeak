@@ -85,8 +85,8 @@ The server listens on:
 - **Metrics**: disabled by default; enable with `-metrics :9602` and keep the
   plaintext endpoint on a trusted network
 
-Use `-media-cipher aes256` or `-media-cipher chacha20` to change the default
-`aes128` suite for both voice and screen sharing. Clients and servers must both
+Use `-media-cipher aes128` or `-media-cipher chacha20` to change the default
+`aes256` suite for both voice and screen sharing. Clients and servers must both
 support the explicit TLS-authenticated choice; older versions cannot connect to
 this protocol revision.
 

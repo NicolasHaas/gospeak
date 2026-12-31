@@ -40,7 +40,7 @@ Dependencies flow inward. Inner packages never import outer ones.
 - **Control** (TCP 9600): TLS 1.3 signalling, JSON messages framed with 4-byte
   length prefix
 - **Voice** (UDP 9601): Opus audio encrypted with the server-selected media
-  cipher (`aes128`, `aes256`, or `chacha20`; `aes128` by default)
+  cipher (`aes128`, `aes256`, or `chacha20`; `aes256` by default)
 - **Screen** (TCP 9603 by default): optional screen-share relay using the same
   server-selected cipher with a separate share key
 - **Metrics** (operator-selected TCP address): optional Prometheus `/metrics`

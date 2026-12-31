@@ -51,7 +51,9 @@ func TestScreenIngressRejectsInactiveSharerBeforeReadingFrameBody(t *testing.T) 
 }
 
 func TestScreenIngressDrainsRateLimitedBodyWithoutLosingFraming(t *testing.T) {
-	srv := New(DefaultConfig(), Dependencies{})
+	cfg := DefaultConfig()
+	cfg.MediaCipher = "aes128" // Preserve this fixture's explicit NewVoiceCipher coverage.
+	srv := New(cfg, Dependencies{})
 	srv.screenShare.frameIngressNow = func() time.Time { return time.Unix(1_700_000_000, 0) }
 	session := mustCreateSession(t, srv.sessions, 1, "sharer", 0)
 	srv.sessions.SetChannel(session.ID, 1)

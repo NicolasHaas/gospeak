@@ -243,7 +243,7 @@ the two listeners can briefly cache different identities.
 | `-control-messages-per-second` | `10` | Per-session and aggregate per-user control-message cost replenished each second; non-positive values use the default |
 | `-control-global-burst` | `300` | Server-wide control-message cost burst; non-positive values use the default and values below 5 are raised to 5 |
 | `-control-global-messages-per-second` | `100` | Server-wide control-message cost replenished each second; non-positive values use the default |
-| `-media-cipher` | `aes128` | Voice and screen AEAD: `aes128`, `aes256`, or `chacha20` |
+| `-media-cipher` | `aes256` | Voice and screen AEAD: `aes128`, `aes256`, or `chacha20` |
 | `-chat-history-limit` | `500` | Messages retained per channel (`0` disables persistence, not live chat; 1..10000 retains history) |
 | `-chat-max-age` | `720h` | Maximum message age (`0` disables expiry) |
 | `-export-users` | `false` | Export all users as YAML and exit |

@@ -171,7 +171,7 @@ sequenceDiagram
 - Key is distributed to each client during authentication, inside the encrypted
   TLS tunnel
 - All clients in the server share the same voice key
-- The server selects `-media-cipher aes128|aes256|chacha20` (`aes128` by
+- The server selects `-media-cipher aes128|aes256|chacha20` (`aes256` by
   default). It rejects clients that do not advertise the selected suite. The
   client checks the TLS-authenticated response's explicit suite and key length
   before opening media connections. Missing or unknown suites fail closed; older
